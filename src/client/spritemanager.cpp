@@ -67,6 +67,7 @@ bool SpriteManager::loadSpr(std::string file)
 
 void SpriteManager::saveSpr(std::string fileName)
 {
+    g_resources.ethedorRecusarSeProtegido("g_sprites.saveSpr");
     if (!m_loaded)
         stdext::throw_exception("failed to save, spr is not loaded");
     if (!m_spritesFile)
@@ -121,6 +122,7 @@ void SpriteManager::saveSpr(std::string fileName)
 
 void SpriteManager::saveSpr64(std::string fileName)
 {
+    g_resources.ethedorRecusarSeProtegido("g_sprites.saveSpr64");
     if (!m_loaded)
         stdext::throw_exception("failed to save, spr is not loaded");
     if (!m_spritesFile || m_spriteSize != 32)
@@ -202,6 +204,7 @@ void SpriteManager::saveSpr64(std::string fileName)
 
 void SpriteManager::encryptSprites(std::string fileName)
 {
+    g_resources.ethedorRecusarSeProtegido("g_sprites.encryptSprites");
     if (!m_loaded)
         stdext::throw_exception("failed to save, spr is not loaded");
 
@@ -280,6 +283,7 @@ void SpriteManager::encryptSprites(std::string fileName)
 
 void SpriteManager::dumpSprites(std::string dir)
 {
+    g_resources.ethedorRecusarSeProtegido("g_sprites.dumpSprites");
     if (dir.empty()) {
         g_logger.error("Empty dir for sprites dump");
         return;

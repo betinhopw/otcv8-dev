@@ -488,9 +488,151 @@ bool ResourceManager::writeFileContents(const std::string& fileName, const std::
     return writeFileBuffer(fileName, (const uchar*)data.c_str(), data.size());
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// Ethedor: arquivos cifrados do client (Tibia.dat / Tibia.spr dos jogadores). Gerados por tools/cripto_client.py
+// (repo Ethedor-Online) na hora de PUBLICAR o client; os arquivos do projeto continuam normais.
+// Formato "ETDC" v1 (little endian):
+//   0  "ETDC"            4  versao (1)        5  flags (0)        6  reservado (2 bytes)
+//   8  id da chave = sha256(chave)[0..8)     16 nonce (16 bytes, contador inicial do AES-CTR)
+//   32 reservado (8 bytes, zeros)            40 tamanho do conteudo (u64)        48 conteudo cifrado (AES-256-CTR)
+//   fim: HMAC-SHA256 (32 bytes) de tudo que vem antes
+// Chave de cifra = sha256("ETDC-cifra" + chave), chave do HMAC = sha256("ETDC-mac" + chave).
+// A chave vem do secret ETHEDOR_CHAVE_CLIENT do GitHub (ethedor/gerar_chave_h.py), embaralhada no exe.
+// ---------------------------------------------------------------------------------------------------------------
+#include "ethedor_chave_gerada.h"
+#include <openssl/evp.h>
+#include <openssl/hmac.h>
+#include <openssl/sha.h>
+#include <openssl/crypto.h>
+
+namespace {
+const size_t ETDC_CABECALHO = 48;
+const size_t ETDC_MAC = 32;
+
+// devolve a chave (32 bytes) ou false se este exe foi compilado sem chave
+bool ethedorMontarChave(uint8_t chave[32])
+{
+#if ETHEDOR_CHAVE_DISPONIVEL
+    for (int i = 0; i < 32; ++i)
+        chave[i] = ETHEDOR_CHAVE_A[i] ^ ETHEDOR_CHAVE_B[ETHEDOR_CHAVE_P[i]] ^ (uint8_t)((i * 0x3B + 0x5A) & 0xFF);
+    return true;
+#else
+    (void)chave;
+    return false;
+#endif
+}
+
+void ethedorDerivar(const uint8_t chave[32], const char* rotulo, uint8_t saida[32])
+{
+    std::string tmp(rotulo);
+    tmp.append((const char*)chave, 32);
+    SHA256((const unsigned char*)tmp.data(), tmp.size(), saida);
+    OPENSSL_cleanse(&tmp[0], tmp.size());
+}
+}
+
+void ResourceManager::ethedorRecusarSeProtegido(const char* funcao)
+{
+    if (m_ethedorProtegido)
+        stdext::throw_exception(stdext::format("%s: not allowed (protected files)", funcao));
+}
+
+bool ResourceManager::ethedorEhCifrado(const std::string& fullPath)
+{
+    PHYSFS_File* file = PHYSFS_openRead(fullPath.c_str());
+    if (!file)
+        return false;
+    char magico[4] = { 0, 0, 0, 0 };
+    PHYSFS_sint64 lidos = PHYSFS_readBytes(file, magico, 4);
+    PHYSFS_close(file);
+    return lidos == 4 && memcmp(magico, "ETDC", 4) == 0;
+}
+
+bool ResourceManager::ethedorDecifrar(std::string& buffer, std::string& erro)
+{
+    if (buffer.size() < ETDC_CABECALHO + ETDC_MAC || memcmp(buffer.data(), "ETDC", 4) != 0) {
+        erro = "nao e um arquivo ETDC";
+        return false;
+    }
+    if ((uint8_t)buffer[4] != 1) {
+        erro = "versao do arquivo cifrado desconhecida (atualize o client)";
+        return false;
+    }
+    uint64_t tamanho = 0;
+    memcpy(&tamanho, &buffer[40], 8);
+    if (tamanho != buffer.size() - ETDC_CABECALHO - ETDC_MAC) {
+        erro = "arquivo cifrado incompleto ou corrompido (baixe o client de novo)";
+        return false;
+    }
+
+    uint8_t chave[32];
+    if (!ethedorMontarChave(chave)) {
+        erro = "este client nao tem a chave dos arquivos cifrados (exe antigo?)";
+        return false;
+    }
+    uint8_t id[32], chaveCifra[32], chaveMac[32];
+    SHA256(chave, 32, id);
+    ethedorDerivar(chave, "ETDC-cifra", chaveCifra);
+    ethedorDerivar(chave, "ETDC-mac", chaveMac);
+    OPENSSL_cleanse(chave, sizeof(chave));
+
+    bool ok = false;
+    do {
+        if (CRYPTO_memcmp(id, &buffer[8], 8) != 0) {
+            erro = "arquivo cifrado com outra chave (client e arquivos de versoes diferentes)";
+            break;
+        }
+        uint8_t mac[32];
+        unsigned int macLen = 0;
+        if (!HMAC(EVP_sha256(), chaveMac, 32, (const unsigned char*)buffer.data(), buffer.size() - ETDC_MAC, mac, &macLen) ||
+            macLen != 32 || CRYPTO_memcmp(mac, &buffer[buffer.size() - ETDC_MAC], 32) != 0) {
+            erro = "arquivo cifrado corrompido (baixe o client de novo)";
+            break;
+        }
+        EVP_CIPHER_CTX* ctx = EVP_CIPHER_CTX_new();
+        if (!ctx) {
+            erro = "sem memoria para decifrar";
+            break;
+        }
+        uint8_t* dados = (uint8_t*)&buffer[ETDC_CABECALHO];
+        bool cifraOk = EVP_DecryptInit_ex(ctx, EVP_aes_256_ctr(), nullptr, chaveCifra, (const unsigned char*)&buffer[16]) == 1;
+        // CTR decifra no proprio lugar (sem copiar 90 MB: o client e 32 bits)
+        const size_t BLOCO = 16 * 1024 * 1024;
+        for (size_t pos = 0; cifraOk && pos < tamanho; pos += BLOCO) {
+            int n = (int)std::min<uint64_t>(BLOCO, tamanho - pos);
+            int saida = 0;
+            cifraOk = EVP_DecryptUpdate(ctx, dados + pos, &saida, dados + pos, n) == 1 && saida == n;
+        }
+        EVP_CIPHER_CTX_free(ctx);
+        if (!cifraOk) {
+            erro = "falha ao decifrar";
+            break;
+        }
+        buffer.resize(buffer.size() - ETDC_MAC);
+        buffer.erase(0, ETDC_CABECALHO);
+        ok = true;
+    } while (false);
+
+    OPENSSL_cleanse(chaveCifra, sizeof(chaveCifra));
+    OPENSSL_cleanse(chaveMac, sizeof(chaveMac));
+    if (ok) {
+        if (!m_ethedorProtegido)
+            g_logger.info(stdext::format("Ethedor: arquivos protegidos (%s)", ETHEDOR_CHAVE_MARCA));
+        m_ethedorProtegido = true;
+    }
+    return ok;
+}
+
 FileStreamPtr ResourceManager::openFile(const std::string& fileName, bool dontCache)
 {
     std::string fullPath = resolvePath(fileName);
+    if (ethedorEhCifrado(fullPath)) {
+        std::string buffer = readFileContents(fullPath, true); // true = cru, sem o decrypt do OTCv8
+        std::string erro;
+        if (!ethedorDecifrar(buffer, erro))
+            stdext::throw_exception(stdext::format("unable to open file '%s': %s", fullPath, erro));
+        return FileStreamPtr(new FileStream(fullPath, std::move(buffer)));
+    }
     if (isFileEncryptedOrCompressed(fullPath) || !dontCache) {
         return FileStreamPtr(new FileStream(fullPath, readFileContents(fullPath)));
     }

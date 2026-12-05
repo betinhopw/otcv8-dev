@@ -1,0 +1,20 @@
+Ethedor - Tibia.dat/.spr cifrados (formato ETDC, ver ResourceManager::ethedorDecifrar em resourcemanager.cpp)
+
+- O exe abre os arquivos NORMAIS (como sempre) e tambem os cifrados (comecam com "ETDC").
+- Quem cifra: tools/cripto_client.py do repo Ethedor-Online, na hora de PUBLICAR o client (vps/publicar_client.sh).
+- A chave de verdade (32 bytes, 64 hex) fica no secret ETHEDOR_CHAVE_CLIENT deste repositorio (Settings > Secrets and
+  variables > Actions) e, fora do git, na VPS e no PC do Betinho. O Actions gera src/framework/core/ethedor_chave_gerada.h
+  com ela embaralhada (ethedor/gerar_chave_h.py). O arquivo commitado e o "sem chave".
+- chave_teste.txt = chave de TESTE, publica. So e usada em branch que nao e o "ethedor" quando falta o secret.
+  NUNCA cifrar o client dos jogadores com ela.
+- Com arquivos cifrados abertos, o Lua nao consegue g_sprites.saveSpr/saveSpr64/dumpSprites/encryptSprites,
+  g_things.saveDat/dumpTextures/replaceTextures nem ThingType:exportImage (erro "not allowed (protected files)").
+
+NESTE BRANCH (ethedor-cripto, so teste):
+- src/framework/core/ethedor_chave_gerada.h foi commitado COM A CHAVE DE TESTE, porque o token do Claude nao tem o
+  escopo "workflow" do GitHub e nao pode mudar o .github/workflows/ethedor-windows.yml.
+- O workflow novo (passo que gera a chave pelo secret + release "<branch>-N" nos branches de teste) esta em
+  ethedor/ethedor-windows.yml.novo. Para valer no branch ethedor (com o seu login, que tem o escopo):
+    1) copiar ethedor/ethedor-windows.yml.novo por cima de .github/workflows/ethedor-windows.yml
+    2) voltar o ethedor_chave_gerada.h para o "sem chave":  python ethedor/gerar_chave_h.py   (sem a variavel)
+    3) gh secret set ETHEDOR_CHAVE_CLIENT -R betinhopw/otcv8-dev   (colar a chave de verdade, 64 hex)
