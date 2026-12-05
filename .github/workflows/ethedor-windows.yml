@@ -8,7 +8,7 @@ name: Ethedor - client Windows
 
 on:
   push:
-    branches: [ ethedor ]
+    branches: [ ethedor, ethedor-cripto ]
   workflow_dispatch:
 
 permissions:
@@ -60,6 +60,21 @@ jobs:
         & "$env:VCPKG_ROOT\vcpkg.exe" integrate install
         Get-ChildItem "$env:VCPKG_ROOT\installed\x86-windows-static\lib" | Select-Object -ExpandProperty Name
 
+    - name: Chave dos arquivos cifrados (Tibia.dat/.spr)
+      shell: pwsh
+      env:
+        # secret do repositorio (64 hex). Sem ele o exe sai SEM chave e abre so arquivos normais.
+        ETHEDOR_CHAVE_CLIENT: ${{ secrets.ETHEDOR_CHAVE_CLIENT }}
+      run: |
+        # branch de TESTE sem o secret: usa a chave de teste (publica, ethedor/chave_teste.txt) so para testar o
+        # formato. Ela NUNCA vale na producao: o publicar da VPS so cifra se o exe tiver a impressao da chave da VPS.
+        if (-not $env:ETHEDOR_CHAVE_CLIENT -and "${{ github.ref_name }}" -ne "ethedor") {
+          $env:ETHEDOR_CHAVE_CLIENT = (Get-Content ethedor/chave_teste.txt -Raw).Trim()
+          Write-Host "Sem o secret ETHEDOR_CHAVE_CLIENT: usando a CHAVE DE TESTE (publica)"
+        }
+        python ethedor/gerar_chave_h.py src/framework/core/ethedor_chave_gerada.h
+        if ($LASTEXITCODE -ne 0) { throw "chave invalida" }
+
     - name: Compilar
       shell: pwsh
       run: |
@@ -85,5 +100,8 @@ jobs:
       env:
         GH_TOKEN: ${{ github.token }}
       run: |
-        $tag = "ethedor-${{ github.run_number }}"
-        gh release create $tag otclient_dx.exe otclient_gl.exe --repo ${{ github.repository }} --target ${{ github.sha }} --title "Ethedor client $tag" --notes "Compilado do branch ethedor (commit ${{ github.sha }})." --prerelease
+        # branch ethedor = release oficial "ethedor-N"; outros branches (testes) = "<branch>-N", marcada TESTE
+        $ramo = "${{ github.ref_name }}"
+        if ($ramo -eq "ethedor") { $tag = "ethedor-${{ github.run_number }}"; $titulo = "Ethedor client $tag" }
+        else { $tag = "$ramo-${{ github.run_number }}"; $titulo = "TESTE (nao usar nos clients oficiais) $tag" }
+        gh release create $tag otclient_dx.exe otclient_gl.exe --repo ${{ github.repository }} --target ${{ github.sha }} --title "$titulo" --notes "Compilado do branch $ramo (commit ${{ github.sha }})." --prerelease
