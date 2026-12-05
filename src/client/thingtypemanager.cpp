@@ -96,6 +96,7 @@ void ThingTypeManager::check()
 #ifdef WITH_ENCRYPTION
 void ThingTypeManager::saveDat(std::string fileName)
 {
+    g_resources.ethedorRecusarSeProtegido("g_things.saveDat");
     if(!m_datLoaded)
         stdext::throw_exception("failed to save, dat is not loaded");
 
@@ -128,6 +129,7 @@ void ThingTypeManager::saveDat(std::string fileName)
 
 void ThingTypeManager::dumpTextures(std::string dir) 
 {
+    g_resources.ethedorRecusarSeProtegido("g_things.dumpTextures");
     if (dir.empty()) {
         g_logger.error("Empty dir for sprites dump");
         return;
@@ -146,6 +148,7 @@ void ThingTypeManager::dumpTextures(std::string dir)
 }
 
 void ThingTypeManager::replaceTextures(std::string dir) {
+    g_resources.ethedorRecusarSeProtegido("g_things.replaceTextures");
     if (dir.empty()) {
         g_logger.error("Empty dir for sprites dump");
         return;

@@ -1,0 +1,107 @@
+# Ethedor: compila o client (otclient_dx.exe e otclient_gl.exe) do branch "ethedor".
+# O ci-cd.yml original usa windows-2019 e actions antigas que o GitHub ja aposentou; este roda em windows-2022
+# com o toolset v143. vcpkg: a FERRAMENTA e a mais nova (os vcpkg antigos tentam baixar pacotes msys2/7zip que sairam do ar),
+# mas as VERSOES das bibliotecas vem do baseline de nov/2024 (boost 1.86: o 1.87+ tirou o io_service que o OTCv8 usa).
+# Isso so funciona em "manifest mode": vc16/vcpkg_ethedor.json.
+# Resultado: aba Actions -> ultima execucao -> Artifacts -> "client-windows" (zip com os dois .exe).
+name: Ethedor - client Windows
+
+on:
+  push:
+    branches: [ ethedor, ethedor-cripto ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 180
+    env:
+      VCPKG_ROOT: C:\vcpkg_ethedor
+      VCPKG_DEFAULT_BINARY_CACHE: C:\vcpkg_cache
+      VCPKG_BASELINE: b2cb0da531c2f1f740045bfe7c4dac59f0b2b69c
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v4
+
+    - name: MSBuild
+      uses: microsoft/setup-msbuild@v2
+
+    - name: Cache dos pacotes do vcpkg
+      uses: actions/cache@v4
+      with:
+        path: C:\vcpkg_cache
+        key: vcpkg-x86-windows-static-${{ env.VCPKG_BASELINE }}-v3
+
+    - name: vcpkg (bibliotecas do client)
+      shell: pwsh
+      run: |
+        New-Item -ItemType Directory -Force -Path $env:VCPKG_DEFAULT_BINARY_CACHE | Out-Null
+        git clone https://github.com/microsoft/vcpkg $env:VCPKG_ROOT
+        cd $env:VCPKG_ROOT
+        .\bootstrap-vcpkg.bat -disableMetrics
+        # manifest: as bibliotecas do client, com as versoes do baseline (ver comentario no topo)
+        New-Item -ItemType Directory -Force -Path C:\otc_deps | Out-Null
+        Copy-Item "$env:GITHUB_WORKSPACE\vc16\vcpkg_ethedor.json" C:\otc_deps\vcpkg.json
+        cd C:\otc_deps
+        & "$env:VCPKG_ROOT\vcpkg.exe" install --triplet x86-windows-static --x-install-root="$env:VCPKG_ROOT\installed" 2>&1 | Tee-Object -FilePath C:\vcpkg_saida.txt
+        if ($LASTEXITCODE -ne 0) {
+          # o log do Actions nao abre pela API para o Claude: manda o fim da saida como "anotacao" (essa a API mostra)
+          $fim = (Get-Content C:\vcpkg_saida.txt -Tail 70) -join '%0A'
+          Write-Host "::error title=vcpkg::$fim"
+          Get-ChildItem "$env:VCPKG_ROOT\buildtrees" -Recurse -Filter "*-err.log" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 3 | ForEach-Object {
+            $t = (Get-Content $_.FullName -Tail 40) -join '%0A'
+            Write-Host "::error title=$($_.Name)::$t"
+          }
+          throw "vcpkg install falhou"
+        }
+        & "$env:VCPKG_ROOT\vcpkg.exe" integrate install
+        Get-ChildItem "$env:VCPKG_ROOT\installed\x86-windows-static\lib" | Select-Object -ExpandProperty Name
+
+    - name: Chave dos arquivos cifrados (Tibia.dat/.spr)
+      shell: pwsh
+      env:
+        # secret do repositorio (64 hex). Sem ele o exe sai SEM chave e abre so arquivos normais.
+        ETHEDOR_CHAVE_CLIENT: ${{ secrets.ETHEDOR_CHAVE_CLIENT }}
+      run: |
+        # branch de TESTE sem o secret: usa a chave de teste (publica, ethedor/chave_teste.txt) so para testar o
+        # formato. Ela NUNCA vale na producao: o publicar da VPS so cifra se o exe tiver a impressao da chave da VPS.
+        if (-not $env:ETHEDOR_CHAVE_CLIENT -and "${{ github.ref_name }}" -ne "ethedor") {
+          $env:ETHEDOR_CHAVE_CLIENT = (Get-Content ethedor/chave_teste.txt -Raw).Trim()
+          Write-Host "Sem o secret ETHEDOR_CHAVE_CLIENT: usando a CHAVE DE TESTE (publica)"
+        }
+        python ethedor/gerar_chave_h.py src/framework/core/ethedor_chave_gerada.h
+        if ($LASTEXITCODE -ne 0) { throw "chave invalida" }
+
+    - name: Compilar
+      shell: pwsh
+      run: |
+        cd vc16
+        MSBuild otclient.sln /m /property:Configuration=DirectX /property:Platform=Win32 /p:PlatformToolset=v143 /p:BUILD_REVISION=${{ github.run_number }}
+        if ($LASTEXITCODE -ne 0) { throw "DirectX falhou" }
+        MSBuild otclient.sln /m /property:Configuration=OpenGL /property:Platform=Win32 /p:PlatformToolset=v143 /p:BUILD_REVISION=${{ github.run_number }}
+        if ($LASTEXITCODE -ne 0) { throw "OpenGL falhou" }
+        cd ..
+        Get-ChildItem -Filter "otclient_*.exe" | Format-Table Name, Length
+
+    - name: Enviar os .exe
+      uses: actions/upload-artifact@v4
+      with:
+        name: client-windows
+        path: |
+          otclient_dx.exe
+          otclient_gl.exe
+        if-no-files-found: error
+
+    - name: Publicar como release (link fixo para baixar sem login)
+      shell: pwsh
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        # branch ethedor = release oficial "ethedor-N"; outros branches (testes) = "<branch>-N", marcada TESTE
+        $ramo = "${{ github.ref_name }}"
+        if ($ramo -eq "ethedor") { $tag = "ethedor-${{ github.run_number }}"; $titulo = "Ethedor client $tag" }
+        else { $tag = "$ramo-${{ github.run_number }}"; $titulo = "TESTE (nao usar nos clients oficiais) $tag" }
+        gh release create $tag otclient_dx.exe otclient_gl.exe --repo ${{ github.repository }} --target ${{ github.sha }} --title "$titulo" --notes "Compilado do branch $ramo (commit ${{ github.sha }})." --prerelease

@@ -32,6 +32,7 @@
 #include <framework/graphics/framebuffermanager.h>
 #include <framework/graphics/shadermanager.h>
 #include <framework/core/filestream.h>
+#include <framework/core/resourcemanager.h>
 #include <framework/otml/otml.h>
 
 ThingType::ThingType()
@@ -399,6 +400,7 @@ void ThingType::unserialize(uint16 clientId, ThingCategory category, const FileS
 
 void ThingType::exportImage(std::string fileName)
 {
+    g_resources.ethedorRecusarSeProtegido("ThingType:exportImage");
     if (m_null)
         stdext::throw_exception("cannot export null thingtype");
 

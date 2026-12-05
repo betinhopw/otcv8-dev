@@ -108,6 +108,17 @@ public:
         return m_layout;
     }
 
+    // Ethedor: Tibia.dat/.spr cifrados (formato "ETDC", ver resourcemanager.cpp e o tools/cripto_client.py do Ethedor).
+    // So o openFile (C++: loadDat/loadSpr) decifra; o g_resources.readFileContents do Lua recebe o arquivo cifrado.
+    // ethedorProtegido() = algum arquivo cifrado ja foi aberto: saveSpr/dumpSprites/saveDat/exportImage... recusam.
+    bool ethedorProtegido() { return m_ethedorProtegido; }
+    // @dontbind
+    void ethedorRecusarSeProtegido(const char* funcao);
+    // @dontbind
+    bool ethedorEhCifrado(const std::string& fullPath);
+    // @dontbind
+    bool ethedorDecifrar(std::string& buffer, std::string& erro);
+
 private:
     bool mountMemoryData(const std::shared_ptr<std::vector<uint8_t>>& data);
     void unmountMemoryData();
@@ -120,6 +131,7 @@ private:
     std::shared_ptr<std::vector<uint8_t>> m_memoryData;
     uint32_t m_customEncryption = 0;
     std::string m_layout;
+    bool m_ethedorProtegido = false;
 };
 
 extern ResourceManager g_resources;
