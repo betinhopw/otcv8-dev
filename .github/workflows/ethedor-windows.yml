@@ -3,6 +3,8 @@
 # com o toolset v143. vcpkg: a FERRAMENTA e a mais nova (os vcpkg antigos tentam baixar pacotes msys2/7zip que sairam do ar),
 # mas as VERSOES das bibliotecas vem do baseline de nov/2024 (boost 1.86: o 1.87+ tirou o io_service que o OTCv8 usa).
 # Isso so funciona em "manifest mode": vc16/vcpkg_ethedor.json.
+# Triplet proprio (vc16/triplets/x86-windows-static.cmake): as bibliotecas miram o Windows 7 (sem ele o physfs chamava
+# CreateFile2 e o client nao abria no Win7). O passo "Conferir Windows 7" reprova o build se voltar a acontecer.
 # Resultado: aba Actions -> ultima execucao -> Artifacts -> "client-windows" (zip com os dois .exe).
 name: Ethedor - client Windows
 
@@ -33,7 +35,7 @@ jobs:
       uses: actions/cache@v4
       with:
         path: C:\vcpkg_cache
-        key: vcpkg-x86-windows-static-${{ env.VCPKG_BASELINE }}-v3
+        key: vcpkg-x86-windows-static-${{ env.VCPKG_BASELINE }}-win7-v4
 
     - name: vcpkg (bibliotecas do client)
       shell: pwsh
@@ -46,7 +48,7 @@ jobs:
         New-Item -ItemType Directory -Force -Path C:\otc_deps | Out-Null
         Copy-Item "$env:GITHUB_WORKSPACE\vc16\vcpkg_ethedor.json" C:\otc_deps\vcpkg.json
         cd C:\otc_deps
-        & "$env:VCPKG_ROOT\vcpkg.exe" install --triplet x86-windows-static --x-install-root="$env:VCPKG_ROOT\installed" 2>&1 | Tee-Object -FilePath C:\vcpkg_saida.txt
+        & "$env:VCPKG_ROOT\vcpkg.exe" install --triplet x86-windows-static --overlay-triplets="$env:GITHUB_WORKSPACE\vc16\triplets" --x-install-root="$env:VCPKG_ROOT\installed" 2>&1 | Tee-Object -FilePath C:\vcpkg_saida.txt
         if ($LASTEXITCODE -ne 0) {
           # o log do Actions nao abre pela API para o Claude: manda o fim da saida como "anotacao" (essa a API mostra)
           $fim = (Get-Content C:\vcpkg_saida.txt -Tail 70) -join '%0A'
@@ -85,6 +87,17 @@ jobs:
         if ($LASTEXITCODE -ne 0) { throw "OpenGL falhou" }
         cd ..
         Get-ChildItem -Filter "otclient_*.exe" | Format-Table Name, Length
+
+    - name: Conferir Windows 7 (nenhuma funcao do Windows 8+ importada)
+      shell: pwsh
+      run: |
+        $saida = python ethedor/conferir_win7.py otclient_dx.exe otclient_gl.exe 2>&1
+        $codigo = $LASTEXITCODE
+        $saida | ForEach-Object { Write-Host $_ }
+        if ($codigo -ne 0) {
+          Write-Host "::error title=Windows 7::$(($saida | Select-String 'ERRO') -join '%0A')"
+          throw "o exe nao abriria no Windows 7"
+        }
 
     - name: Enviar os .exe
       uses: actions/upload-artifact@v4
