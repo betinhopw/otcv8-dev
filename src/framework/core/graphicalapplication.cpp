@@ -52,6 +52,7 @@
 #include <framework/core/ethedor_videorecorder.h>
 // Ethedor (20/11/2026): transmissao ao vivo (YouTube / Twitch) pelo ffmpeg da pasta do jogo
 #include <framework/core/ethedor_live.h>
+#include <framework/core/ethedor_discord.h>
 
 #ifdef FW_SOUND
 #include <framework/sound/soundmanager.h>
@@ -621,6 +622,16 @@ std::string GraphicalApplication::liveStatus()
 std::string GraphicalApplication::liveLog()
 {
     return ethedorLiveLog();
+}
+
+void GraphicalApplication::discordSet(std::string clientId, std::string atividadeJson)
+{
+    ethedorDiscordSet(clientId, atividadeJson);
+}
+
+std::string GraphicalApplication::discordStatus()
+{
+    return ethedorDiscordStatus();
 }
 
 void GraphicalApplication::scaleUp()
