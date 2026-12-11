@@ -81,6 +81,9 @@ public:
     void stopLive();
     std::string liveStatus();
     std::string liveLog();
+    // Ethedor (10/12/2026): "Jogando Ethedor Online" no Discord (ethedor_discord.h)
+    void discordSet(std::string clientId, std::string atividadeJson);
+    std::string discordStatus();
 
 protected:
     void resize(const Size& size);
